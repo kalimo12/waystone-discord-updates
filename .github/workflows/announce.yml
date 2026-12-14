@@ -9,6 +9,10 @@ on:
         description: "Post this CurseForge file ID again (optional)"
         required: false
         default: ""
+      dry_run:
+        description: "Test only: show the post in the log, do not post"
+        required: false
+        default: "false"
 
 permissions:
   contents: write
@@ -28,6 +32,8 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
           FORCE_FILE_ID: ${{ github.event.inputs.file_id }}
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
+          SKIP_LOCAL: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
         run: python3 announce.py
       - name: Remember what was posted
         run: |
