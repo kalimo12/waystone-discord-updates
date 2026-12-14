@@ -69,9 +69,11 @@ def changelog(file_id):
                   {"Accept": "application/json"})
         try:
             data = json.loads(raw)
-            text = data.get("data") if isinstance(data, dict) else data
+            text = data
+            if isinstance(text, dict) and "data" in text:
+                text = text["data"]
             if isinstance(text, dict):
-                text = text.get("changelog") or text.get("changeLog") or ""
+                text = text.get("changelogBody") or text.get("changelog") or text.get("changeLog") or ""
         except ValueError:
             text = raw
         md = html_to_md(text if isinstance(text, str) else "")
