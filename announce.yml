@@ -1,0 +1,55 @@
+name: Announce Waystone updates on Discord
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"   # every 15 minutes
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: announce
+  cancel-in-progress: false
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check CurseForge and post new files
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: python3 announce.py
+      - name: Remember what was posted
+        run: |
+          if ! git diff --quiet state.json; then
+            git config user.name "waystone-bot"
+            git config user.email "waystone-bot@users.noreply.github.com"
+            git add state.json
+            git commit -m "Announced $(python3 -c 'import json;print(json.load(open("state.json"))["last_version"])')"
+            git push
+          fi
+
+  # GitHub pauses scheduled workflows after 60 days without repository
+  # activity. One small commit a month keeps the announcer running.
+  keepalive:
+    if: github.event.schedule == '7,22,37,52 * * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Monthly heartbeat
+        run: |
+          last=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          if [ $(( now - last )) -gt $(( 40 * 86400 )) ]; then
+            date -u +%Y-%m-%d > heartbeat.txt
+            git config user.name "waystone-bot"
+            git config user.email "waystone-bot@users.noreply.github.com"
+            git add heartbeat.txt
+            git commit -m "Keep the announcer active"
+            git push
+          fi
