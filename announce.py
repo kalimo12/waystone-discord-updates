@@ -101,7 +101,13 @@ def clip(text, limit, more):
 def build_payload(f, thumb):
     version = version_of(f.get("display") or f.get("name"))
     url = f"{PAGE}/files/{f['id']}"
-    md = changelog(f["id"])
+    md = ""
+    local = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"changelog_{version}.md")
+    if os.path.exists(local):  # a changelog placed in this repository wins
+        with open(local, encoding="utf-8") as fh:
+            md = fh.read().strip()
+    if not md:
+        md = changelog(f["id"])
     en, de = split_languages(md)
     more_en = f"*… [full changelog]({url})*"
     more_de = f"*… [vollständiger Changelog]({url})*"
