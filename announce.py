@@ -63,7 +63,24 @@ def changelog(file_id):
                 return md
         except Exception as e:  # noqa: BLE001
             print("CurseForge API changelog failed:", e)
-    # Best effort without a key: the public file page.
+    # Without a key: the changelog endpoint the CurseForge website uses.
+    try:
+        raw = get(f"https://www.curseforge.com/api/v1/mods/{PROJECT_ID}/files/{file_id}/change-log",
+                  {"Accept": "application/json"})
+        try:
+            data = json.loads(raw)
+            text = data.get("data") if isinstance(data, dict) else data
+            if isinstance(text, dict):
+                text = text.get("changelog") or text.get("changeLog") or ""
+        except ValueError:
+            text = raw
+        md = html_to_md(text if isinstance(text, str) else "")
+        if md:
+            print("Changelog from CurseForge website API:", len(md), "characters")
+            return md
+    except Exception as e:  # noqa: BLE001
+        print("CurseForge website changelog failed:", e)
+    # Best effort: the public file page.
     try:
         page = get(f"{PAGE}/files/{file_id}")
         m = re.search(r'"changelog"\s*:\s*"((?:\\.|[^"\\])*)"', page)
@@ -103,7 +120,7 @@ def build_payload(f, thumb):
     url = f"{PAGE}/files/{f['id']}"
     md = ""
     local = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"changelog_{version}.md")
-    if os.path.exists(local):  # a changelog placed in this repository wins
+    if os.path.exists(local) and not os.environ.get("SKIP_LOCAL"):  # a changelog placed in this repository wins
         with open(local, encoding="utf-8") as fh:
             md = fh.read().strip()
     if not md:
@@ -144,7 +161,7 @@ def post(webhook, payload):
 
 def main():
     webhook = os.environ.get("DISCORD_WEBHOOK", "").strip()
-    dry = "--dry-run" in sys.argv
+    dry = "--dry-run" in sys.argv or os.environ.get("DRY_RUN", "").lower() in ("1", "true", "yes")
     if not webhook and not dry:
         sys.exit("Secret DISCORD_WEBHOOK is missing.")
     with open(STATE, encoding="utf-8") as fh:
