@@ -75,6 +75,8 @@ def changelog(file_id):
         except ValueError:
             text = raw
         md = html_to_md(text if isinstance(text, str) else "")
+        if not md:
+            print("CurseForge website changelog: no text, response starts with:", raw[:300].replace("\n", " "))
         if md:
             print("Changelog from CurseForge website API:", len(md), "characters")
             return md
