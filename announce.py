@@ -150,11 +150,34 @@ def main():
     with open(STATE, encoding="utf-8") as fh:
         state = json.load(fh)
     last = int(state.get("last_file_id", 0))
-    widget = json.loads(get(WIDGET))
-    thumb = widget.get("thumbnail")
-    files = sorted((f for f in widget.get("files", []) if int(f.get("id", 0)) > last
-                    and str(f.get("type", "release")).lower() in ("release", "r", "1")),
-                   key=lambda f: int(f["id"]))
+    # Two sources: CurseForge's own site API (immediate) and CFWidget
+    # (cached for a while). The newest files of both are merged.
+    found, thumb = {}, None
+    try:
+        widget = json.loads(get(WIDGET))
+        thumb = widget.get("thumbnail")
+        for f in widget.get("files", []):
+            if str(f.get("type", "release")).lower() in ("release", "r", "1"):
+                found[int(f["id"])] = f
+        print("CFWidget newest:", max(found) if found else None)
+    except Exception as e:  # noqa: BLE001
+        print("CFWidget failed:", e)
+    try:
+        site = json.loads(get(f"https://www.curseforge.com/api/v1/mods/{PROJECT_ID}/files?pageIndex=0&pageSize=10&sort=dateCreated&sortDescending=true",
+                              {"Accept": "application/json"}))
+        n = 0
+        for f in site.get("data", []):
+            if int(f.get("releaseType", 1)) == 1:
+                found.setdefault(int(f["id"]), {"id": int(f["id"]), "display": f.get("displayName") or f.get("fileName"),
+                                                "name": f.get("fileName"), "uploaded_at": f.get("dateCreated")})
+                n += 1
+        print("CurseForge site API files:", n)
+    except Exception as e:  # noqa: BLE001
+        print("CurseForge site API failed:", e)
+    force = os.environ.get("FORCE_FILE_ID", "").strip()
+    if force.isdigit():
+        last = min(last, int(force) - 1)
+    files = sorted((f for i, f in found.items() if i > last), key=lambda f: int(f["id"]))
     if not files:
         print("Nothing new. Last announced file:", last)
         return
