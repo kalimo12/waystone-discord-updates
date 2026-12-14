@@ -3,7 +3,12 @@ name: Announce Waystone updates on Discord
 on:
   schedule:
     - cron: "7,22,37,52 * * * *"   # every 15 minutes
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      file_id:
+        description: "Post this CurseForge file ID again (optional)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -22,6 +27,7 @@ jobs:
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          FORCE_FILE_ID: ${{ github.event.inputs.file_id }}
         run: python3 announce.py
       - name: Remember what was posted
         run: |
