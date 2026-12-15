@@ -41,7 +41,7 @@ jobs:
             git config user.name "waystone-bot"
             git config user.email "waystone-bot@users.noreply.github.com"
             git add state.json
-            git commit -m "Announced $(python3 -c 'import json;print(json.load(open("state.json"))["last_version"])')"
+            git commit -m "Announced new addon files"
             git push
           fi
 
