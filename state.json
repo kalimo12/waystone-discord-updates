@@ -1,4 +1,6 @@
 {
- "last_file_id": 10326880,
- "last_version": "1.2.5.221"
+ "projects": {
+  "waystone": 10326880,
+  "hawkstring": 10333659
+ }
 }
