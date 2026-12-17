@@ -22,17 +22,24 @@ PROJECTS = [
 ]
 STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
 UA = {"User-Agent": "Mozilla/5.0 (Kalimo addon Discord announcer; +https://discord.gg/C7a5EXKqH8)"}
-GOLD = 0xD6B776
+# Individual accent colors, using the existing CurseForge project artwork.
+COLORS = {
+    "waystone": 0xD6B776,
+    "hawkstring": 0x78A56A,
+    "shadowblades": 0x9370C2,
+    "threat": 0xC45A50,
+}
+
 
 
 def page(p):
     return f"https://www.curseforge.com/wow/addons/{p['slug']}"
 
 
-def links(p):
-    return ("⬇️ **[Download on CurseForge](" + page(p) + ")**  ·  "
-            "🐞 **[Bugs & Feedback](https://discord.gg/C7a5EXKqH8)**  ·  "
-            "☕ **[Support](https://buymeacoffee.com/kalimo)**")
+def links(url):
+    return ("⬇️ [Download](" + url + ") · "
+            "🐞 [Discord](https://discord.gg/C7a5EXKqH8) · "
+            "☕ [Support](https://buymeacoffee.com/kalimo)")
 
 
 def get(url, headers=None, timeout=30):
@@ -116,23 +123,105 @@ def changelog(p, file_id):
     return ""
 
 
+# Accept plain text, HTML-converted bold headings and common Markdown headings.
+LANGUAGE = re.compile(
+    r"(?im)^[ \t]*(?:#{1,6}[ \t]+)?(?:🇬🇧|🇺🇸|🇩🇪)?[ \t]*"
+    r"[*_]*(english|german|deutsch|en|de)[*_]*[ \t]*:?[ \t]*$"
+)
+
+
 def split_languages(md):
-    """Our changelogs hold an English and a German part."""
-    m = re.search(r"(?im)^\s*\**\s*(deutsch|german)\s*\**\s*$", md)
-    if not m:
-        return md, ""
-    en, de = md[:m.start()], md[m.end():]
-    en = re.sub(r"(?im)^\s*\**\s*english\s*\**\s*$", "", en)
-    en = re.sub(r"(?im)^\s*#*\s*\**\s*waystone [^\n]*$", "", en, count=1)
-    return en.strip(), de.strip()
+    """Handle both EN-first and DE-first releases, including single-language posts."""
+    markers = list(LANGUAGE.finditer(md))
+    if not markers:
+        return md.strip(), "", ""
+    parts = {"en": [], "de": []}
+    prefix = md[:markers[0].start()].strip()
+    for i, marker in enumerate(markers):
+        lang = "de" if marker.group(1).lower() in ("german", "deutsch", "de") else "en"
+        end = markers[i + 1].start() if i + 1 < len(markers) else len(md)
+        body = md[marker.end():end].strip()
+        if body:
+            parts[lang].append(body)
+    return "\n\n".join(parts["en"]), "\n\n".join(parts["de"]), prefix
+
+
+# Section labels are visual formatting only, never inferred release contents.
+SECTION_ICONS = [
+    (r"dungeon|raid|beute|loot|boss", "⚔️"),
+    (r"pre[- ]?bis|leveling|stufenplan|quest|wegweiser|map|karte|navigation", "🧭"),
+    (r"simulation|equipment|ausrüstung|gear|vergleich", "⚙️"),
+    (r"consumable|verbrauchsgüter", "🧪"),
+    (r"qualität|quality|reliability|performance|stabil|fix|bug", "🛠️"),
+    (r"feature|neuerung|new|added", "✨"),
+    (r"interface|display|anzeige|design|ui|hud", "🎨"),
+]
+
+
+def format_sections(md):
+    """Give existing section headings a consistent hierarchy; leave bullets intact."""
+    lines = md.strip().splitlines()
+    result = []
+    fenced = False
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            fenced = not fenced
+        following = next((x.strip() for x in lines[i+1:] if x.strip()), "")
+        explicit = re.match(r"^#{1,6}\s+(.+)$", stripped)
+        bold = re.fullmatch(r"\*\*(.+)\*\*", stripped)
+        label = (explicit or bold).group(1).strip() if explicit or bold else stripped.rstrip(":")
+        icon = next((emoji for pattern, emoji in SECTION_ICONS if re.search(pattern, label, re.I)), None)
+        plain_heading = (icon and len(label) <= 68 and not label.endswith((".", "!", "?"))
+                         and not stripped.startswith(("-", "*", ">", "`", "•"))
+                         and re.match(r"^(?:[-*+] |• |\d+[.)] )", following))
+        if not fenced and label and len(label) <= 100 and (explicit or bold or plain_heading):
+            if result and result[-1] != "":
+                result.append("")
+            result.append(f"**{icon + ' ' if icon and not any(c in label for _, c in SECTION_ICONS) else ''}{label}**")
+        else:
+            result.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(result)).strip()
+
+
+def units(text):
+    # Conservative counting for Discord's character limits, including emoji.
+    return len(text.encode("utf-16-le")) // 2
 
 
 def clip(text, limit, more):
-    if len(text) <= limit:
+    if units(text) <= limit:
         return text
-    cut = text[:limit - len(more) - 2]
-    cut = cut[:cut.rfind("\n")] if "\n" in cut else cut
-    return cut.rstrip() + "\n" + more
+    budget = max(0, limit - units(more) - 2)
+    kept = []
+    used = 0
+    for line in text.splitlines():
+        size = units(line) + (1 if kept else 0)
+        if used + size > budget:
+            break
+        kept.append(line)
+        used += size
+    # Avoid a dangling section header or an unclosed fenced code block.
+    while kept and (not kept[-1].strip() or re.fullmatch(r"\*\*.+\*\*", kept[-1].strip())):
+        kept.pop()
+    fences = [i for i, line in enumerate(kept) if line.lstrip().startswith(("```", "~~~"))]
+    if len(fences) % 2:
+        kept = kept[:fences[-1]]
+    body = "\n".join(kept).rstrip()
+    return (body + "\n\n" if body else "") + more
+
+
+def description_budgets(texts, budget):
+    """Share the message budget fairly, giving unused space to the longer language."""
+    sizes = [min(4096, units(t)) for t in texts]
+    if sum(sizes) <= budget:
+        return sizes
+    if len(sizes) == 1:
+        return [min(sizes[0], budget)]
+    a = min(sizes[0], budget // 2)
+    b = min(sizes[1], budget - a)
+    a = min(sizes[0], budget - b)
+    return [a, b]
 
 
 def build_payload(p, f, thumb):
@@ -149,32 +238,57 @@ def build_payload(p, f, thumb):
             break
     if not md:
         md = changelog(p, f["id"])
-    en, de = split_languages(md)
-    more_en = f"*… [full changelog]({url})*"
-    more_de = f"*… [vollständiger Changelog]({url})*"
-    embeds = []
-    head = {"title": f"{p['emoji']} {p['name']} {version} is out! · ist da!", "url": url, "color": GOLD}
+    en, de, prefix = split_languages(md)
+    color = COLORS.get(p["key"], COLORS["waystone"])
+    head = {
+        "title": f"{p['emoji']} {p['name']} · v{version}"[:256],
+        "url": url,
+        "color": color,
+        "description": "**New release · Neues Update**",
+    }
     if thumb:
         head["thumbnail"] = {"url": thumb}
-    if en and de:
-        # Discord: 4096 characters per embed, 6000 for the whole message.
-        head["description"] = "**EN**\n" + clip(en, 2600, more_en)
-        embeds.append(head)
-        embeds.append({"description": "**DE**\n" + clip(de, 2600, more_de), "color": GOLD})
-    elif en:
-        head["description"] = clip(en, 4000, more_en)
-        embeds.append(head)
-    else:
-        head["description"] = (f"A new version is available. **[See what's new]({url})**\n"
-                               f"Eine neue Version ist da. **[Alle Neuerungen ansehen]({url})**")
-        embeds.append(head)
-    embeds[-1]["fields"] = [{"name": "\u200b", "value": links(p), "inline": False}]
+    embeds = [head]
+    bodies = []
+    for language, body in (("en", en), ("de", de)):
+        if not body:
+            continue
+        label = "🇬🇧 English" if language == "en" else "🇩🇪 Deutsch"
+        more = (f"*… [Read the full changelog]({url})*" if language == "en"
+                else f"*… [Vollständigen Changelog lesen]({url})*")
+        if not LANGUAGE.search(md):
+            label = "📋  Changelog"
+        # Shared preamble (e.g. changes since a previous version) is preserved once.
+        text = format_sections(body)
+        embeds.append({"title": label, "color": color})
+        bodies.append((text, more))
+    if bodies and prefix:
+        # The exact release title already appears above. Keep any other preamble.
+        title_line, _, remainder = prefix.partition("\n")
+        if (p["name"].lower() in title_line.lower() and version in title_line
+                and f.get("uploaded_at")):
+            prefix = remainder.strip()
+        if prefix:
+            head["description"] += "\n" + clip(prefix, 300, f"[Changelog]({url})")
+    if not bodies:
+        head["description"] += (f"\n\n**[See what's new / Alle Neuerungen]({url})**")
+    embeds[-1]["fields"] = [{"name": "Download & Community", "value": links(url), "inline": False}]
     up = (f.get("uploaded_at") or "")[:19]
     if up:
         embeds[-1]["timestamp"] = up + "Z"
-    embeds[-1]["footer"] = {"text": "CurseForge · " + p["full"]}
+    embeds[-1]["footer"] = {"text": "Kalimo · WoW Forever Addons"}
+    # Discord counts titles, descriptions, footer and field text across all embeds.
+    # Reserve a small margin rather than risk a 400 response on a live release.
+    used = sum(units(e.get("title", "")) + units(e.get("description", ""))
+               + units(e.get("footer", {}).get("text", ""))
+               + sum(units(x["name"]) + units(x["value"]) for x in e.get("fields", []))
+               for e in embeds)
+    budgets = description_budgets([text for text, _ in bodies], max(0, 5980 - used))
+    for embed, (text, more), limit in zip(embeds[1:], bodies, budgets):
+        embed["description"] = clip(text, limit, more)
     return {"username": "Kalimo Addon Updates", "avatar_url": thumb or None,
             "embeds": embeds, "allowed_mentions": {"parse": []}}
+
 
 
 def post(webhook, payload):
